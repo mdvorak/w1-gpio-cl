@@ -22,6 +22,7 @@
 #include <linux/kernel.h>
 #include <linux/atomic.h>
 #include <linux/delay.h>
+#include <linux/init.h>
 #include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
@@ -408,9 +409,10 @@ static int parse_mast_conf(const char *arg, struct mast_dta *mdt)
 }
 
 /*
- * Module cleanup.
+ * Release all bus masters and their gpios. Used by both the module exit and
+ * the module initialization failure path, therefore it can't be __exit.
  */
-void cleanup_module(void)
+static void w1_gpio_cl_cleanup(void)
 {
 	int i;
 
@@ -438,7 +440,7 @@ void cleanup_module(void)
 /*
  * Module initialization.
  */
-int init_module(void)
+static int __init w1_gpio_cl_init(void)
 {
 	int i, res, ret = 0;
 	struct mast_dta mdt;
@@ -569,10 +571,21 @@ int init_module(void)
 
 finish:
 	if (ret)
-		cleanup_module();
+		w1_gpio_cl_cleanup();
 
 	return ret;
 }
+
+/*
+ * Module exit.
+ */
+static void __exit w1_gpio_cl_exit(void)
+{
+	w1_gpio_cl_cleanup();
+}
+
+module_init(w1_gpio_cl_init);
+module_exit(w1_gpio_cl_exit);
 
 MODULE_VERSION("1.2.2");
 MODULE_LICENSE("GPL");
