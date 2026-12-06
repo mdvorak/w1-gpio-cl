@@ -1,8 +1,11 @@
 # max number of supported w1 bus masters
 CONFIG_W1_MAST_MAX ?= 5
 
-KERN_BLD_DIR:=$(shell if [ "${KERNEL_SRC}x" = "x" ]; then echo "/lib/modules/`uname -r`/build"; else echo "${KERNEL_SRC}"; fi;)
-KERN_SRC_DIR:=$(shell if [ "${KERNEL_SRC}x" = "x" ]; then echo "/lib/modules/`uname -r`/source"; else echo "${KERNEL_SRC}"; fi;)
+# target kernel release; DKMS passes KERNELRELEASE for the kernel being built
+KVER := $(if ${KERNELRELEASE},${KERNELRELEASE},$(shell uname -r))
+
+KERN_BLD_DIR:=$(shell if [ "${KERNEL_SRC}x" = "x" ]; then echo "/lib/modules/${KVER}/build"; else echo "${KERNEL_SRC}"; fi;)
+KERN_SRC_DIR:=$(shell if [ "${KERNEL_SRC}x" = "x" ]; then echo "/lib/modules/${KVER}/source"; else echo "${KERNEL_SRC}"; fi;)
 
 .PHONY: all clean distclean gen-mast w1-headers install uninstall tags
 
@@ -74,7 +77,11 @@ gen-mast: w1-headers
 	echo "NOTE: $@.h was generated";
 
 w1-headers:
-	@if [ ! -L w1 ]; then \
+	@if [ -L w1 -a ! -f w1/w1.h -a ! -f w1/w1_int.h ]; then \
+	  echo "NOTE: ./w1 symlink is dangling ($$(readlink w1)) and will be replaced"; \
+	  rm -f w1; \
+	fi; \
+	if [ ! -L w1 ]; then \
 	  if [ -f ${KERN_SRC_DIR}/include/linux/w1.h ]; then \
 	    ln -s ${KERN_SRC_DIR}/include/linux w1; \
 	    echo "NOTE: w1 -> ${KERN_SRC_DIR}/include/linux"; \
@@ -98,12 +105,12 @@ kernel sources examination."; \
 	fi;
 
 install:
-	install -m644 $(obj-m:.o=.ko) /lib/modules/`uname -r`/kernel/drivers/w1/masters
-	depmod
+	install -m644 $(obj-m:.o=.ko) /lib/modules/${KVER}/kernel/drivers/w1/masters
+	depmod ${KVER}
 
 uninstall:
-	rm -f /lib/modules/`uname -r`/kernel/drivers/w1/masters/$(obj-m:.o=.ko)
-	depmod
+	rm -f /lib/modules/${KVER}/kernel/drivers/w1/masters/$(obj-m:.o=.ko)
+	depmod ${KVER}
 
 tags:
 	@if [ ! -L kernel-source ]; then \
