@@ -1,24 +1,40 @@
 # max number of supported w1 bus masters
 CONFIG_W1_MAST_MAX ?= 5
 
-# target kernel release; DKMS passes KERNELRELEASE for the kernel being built
-KVER := $(if ${KERNELRELEASE},${KERNELRELEASE},$(shell uname -r))
+# target kernel release; DKMS passes it as KVER=$kernelver (see dkms.conf)
+KVER ?= $(shell uname -r)
+KVER := ${KVER}
 
-KERN_BLD_DIR:=$(shell if [ "${KERNEL_SRC}x" = "x" ]; then echo "/lib/modules/${KVER}/build"; else echo "${KERNEL_SRC}"; fi;)
-KERN_SRC_DIR:=$(shell if [ "${KERNEL_SRC}x" = "x" ]; then echo "/lib/modules/${KVER}/source"; else echo "${KERNEL_SRC}"; fi;)
+KERN_BLD_DIR := $(if ${KERNEL_SRC},${KERNEL_SRC},/lib/modules/${KVER}/build)
+KERN_SRC_DIR := $(if ${KERNEL_SRC},${KERNEL_SRC},/lib/modules/${KVER}/source)
+
+# w1 headers of the target kernel: <linux/w1.h> if provided by the kernel,
+# otherwise the w1 driver's internal headers (older kernels), whose directory
+# is then added to the include path
+W1_HDR := $(firstword $(wildcard \
+	${KERN_SRC_DIR}/include/linux/w1.h \
+	${KERN_SRC_DIR}/drivers/w1/w1_int.h \
+	${KERN_BLD_DIR}/include/linux/w1.h \
+	${KERN_BLD_DIR}/drivers/w1/w1_int.h))
+W1_H := $(dir ${W1_HDR})w1.h
+W1_INC_DIR := $(if $(filter %/w1_int.h,${W1_HDR}),$(patsubst %/,%,$(dir ${W1_HDR})))
 
 .PHONY: all clean distclean gen-mast w1-headers install uninstall tags
 
 obj-m = w1-gpio-cl.o
 ccflags-y = -DCONFIG_W1_MAST_MAX=${CONFIG_W1_MAST_MAX}
+ifneq (${W1_INC_DIR},)
+ccflags-y += -I${W1_INC_DIR}
+endif
 
 all: gen-mast
-	$(MAKE) -C ${KERN_BLD_DIR} M=$(PWD) modules
+	$(MAKE) -C ${KERN_BLD_DIR} M=$(PWD) W1_INC_DIR=${W1_INC_DIR} modules
 
 clean:
 	-$(MAKE) -C ${KERN_BLD_DIR} M=$(PWD) clean
 	rm -f gen-mast.h
 
+# w1 is a headers symlink left by older versions of this Makefile
 distclean: clean
 	rm -f w1 kernel-source kernel-build tags
 
@@ -35,13 +51,13 @@ gen-mast: w1-headers
 	    echo " * This file was auto-generated." >>$@.h; \
 	    echo " * Don't edit it or changes will be lost." >>$@.h; \
 	    echo " */" >>$@.h; \
-	    if [ -f w1/w1_int.h ]; then \
-	      echo "#include \"w1/w1_int.h\"" >>$@.h; \
+	    if [ -n "${W1_INC_DIR}" ]; then \
+	      echo "#include \"w1_int.h\"" >>$@.h; \
 	    else \
-	      echo "#include \"w1/w1.h\"" >>$@.h; \
+	      echo "#include <linux/w1.h>" >>$@.h; \
 	    fi; \
 	    echo >>$@.h; \
-	    if [ `grep -c bitbang_pullup w1/w1.h` -gt 0 ]; then \
+	    if grep -q bitbang_pullup ${W1_H}; then \
 	      echo "NOTE: bitbang_pullup() supported as a pullup callback"; \
 	      echo "#ifndef CONFIG_W1_BITBANG_PULLUP" >>$@.h; \
 	      echo "# define CONFIG_W1_BITBANG_PULLUP 1" >>$@.h; \
@@ -77,32 +93,11 @@ gen-mast: w1-headers
 	echo "NOTE: $@.h was generated";
 
 w1-headers:
-	@if [ -L w1 -a ! -f w1/w1.h -a ! -f w1/w1_int.h ]; then \
-	  echo "NOTE: ./w1 symlink is dangling ($$(readlink w1)) and will be replaced"; \
-	  rm -f w1; \
+	@if [ -z "${W1_HDR}" ]; then \
+	  echo "ERROR: w1 headers not found in ${KERN_SRC_DIR} nor ${KERN_BLD_DIR}"; \
+	  exit 1; \
 	fi; \
-	if [ ! -L w1 ]; then \
-	  if [ -f ${KERN_SRC_DIR}/include/linux/w1.h ]; then \
-	    ln -s ${KERN_SRC_DIR}/include/linux w1; \
-	    echo "NOTE: w1 -> ${KERN_SRC_DIR}/include/linux"; \
-	  elif [ -f ${KERN_SRC_DIR}/drivers/w1/w1_int.h ]; then \
-	    ln -s ${KERN_SRC_DIR}/drivers/w1 w1; \
-	    echo "NOTE: w1 -> ${KERN_SRC_DIR}/drivers/w1"; \
-	  elif [ -f ${KERN_BLD_DIR}/include/linux/w1.h ]; then \
-	    ln -s ${KERN_BLD_DIR}/include/linux w1; \
-	    echo "NOTE: w1 -> ${KERN_BLD_DIR}/include/linux"; \
-	  elif [ -f ${KERN_BLD_DIR}/drivers/w1/w1_int.h ]; then \
-	    ln -s ${KERN_BLD_DIR}/drivers/w1 w1; \
-	    echo "NOTE: w1 -> ${KERN_BLD_DIR}/drivers/w1"; \
-	  else \
-	    echo "ERROR: w1 headers not found"; \
-	    exit 1; \
-	  fi; \
-	else \
-	  echo "NOTE: ./w1 symlink is already set and will not be updated. \
-Remove it and restart the compilation process in case you want to re-run the \
-kernel sources examination."; \
-	fi;
+	echo "NOTE: w1 headers: ${W1_HDR}"
 
 install:
 	install -m644 $(obj-m:.o=.ko) /lib/modules/${KVER}/kernel/drivers/w1/masters

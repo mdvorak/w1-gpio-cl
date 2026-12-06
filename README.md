@@ -164,21 +164,31 @@ compilation/cross-compilation for Raspberry Pi boards.
 General compilation command syntax is as follows (launched from the `w1-gpio-cl`
 project directory):
 ```
-[KERNEL_SRC=...] [ARCH=...] [CROSS_COMPILE=...] [CONFIG_W1_MAST_MAX=...] make
+[KVER=...] [KERNEL_SRC=...] [ARCH=...] [CROSS_COMPILE=...] [CONFIG_W1_MAST_MAX=...] make
 ```
 
 The result is `w1-gpio-cl.ko` driver module located in the project directory.
-All compilation definitions (`KERNEL_SRC`, `ARCH`, ...) are optional, with the
+All compilation definitions (`KVER`, `KERNEL_SRC`, ...) are optional, with the
 following meaning:
 
+* `KVER`: release of the kernel to compile for, whose headers are looked up in
+  `/lib/modules/KVER/build` (and `/lib/modules/KVER/source`). By default
+  the running kernel (`uname -r`) is used.
+
 * `KERNEL_SRC`: specifies kernel sources directory in case they are used
-  instead of the pre-installed kernel headers (see above).
+  instead of the pre-installed kernel headers (see above). Takes precedence
+  over `KVER`.
 
 * `ARCH`, `CROSS_COMPILE`: are used for module cross-compilation exactly as
   for the Linux kernel.
 
 * `CONFIG_W1_MAST_MAX`: by default the module is compiled to support up to 5 bus
   masters. This may be changed by setting this definition.
+
+The w1 headers are taken from the target kernel on each compilation:
+`<linux/w1.h>` if the kernel provides it, otherwise the w1 driver's internal
+headers (`drivers/w1`) of older kernels. `make distclean` removes all generated
+files.
 
 **Installation**
 
@@ -223,8 +233,18 @@ from the module source directory:
 sudo dkms add .
 sudo dkms install w1-gpio-cl/MODULE_VER
 ```
-where `MODULE_VER` denotes module version. From now any kernel updates on the
-target machine will precompile `w1-gpio-cl` module accordingly.
+where `MODULE_VER` denotes module version (`PACKAGE_VERSION` in `dkms.conf`).
+`dkms add` copies the sources to `/usr/src/w1-gpio-cl-MODULE_VER`. From now on
+DKMS rebuilds and installs the module automatically for each newly installed
+kernel (`AUTOINSTALL` is enabled in `dkms.conf`).
+
+When upgrading to a new module version, remove the old one first, since DKMS
+doesn't rebuild automatically while several versions of a module are added:
+```
+sudo dkms remove w1-gpio-cl/OLD_MODULE_VER --all
+sudo rm -rf /usr/src/w1-gpio-cl-OLD_MODULE_VER
+```
+and then add and install the new version as above.
 
 License
 -------
